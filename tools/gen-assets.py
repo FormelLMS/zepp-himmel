@@ -95,3 +95,11 @@ for base in (82, 98):
         c.line_to(px, base + 5 * math.sin((px - 18) / 9))
     c.stroke()
 s.write_to_png(os.path.join(OUT, 'icon.png'))
+# Seitenpunkte
+for name, grey in (('dot_on', 1.0), ('dot_off', .34)):
+    d = cairo.ImageSurface(cairo.FORMAT_ARGB32, 12, 12)
+    dc = cairo.Context(d)
+    dc.set_source_rgb(grey, grey, grey)
+    dc.arc(6, 6, 6, 0, 7)
+    dc.fill()
+    d.write_to_png(os.path.join(OUT, name + '.png'))

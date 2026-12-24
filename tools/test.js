@@ -57,9 +57,10 @@ assert(/^Vollmond war heute 02:2[89]$/.test(moon.last), moon.last)
   // ---------- Uhr-Seite ----------
   let live = [], gesture, page
   const names = () => new Proxy({}, { get: (_, k) => k })
+  let turn, shown = 0
   const hmUI = {
-    createWidget: (t, p) => { const w = { t, p, setEnable() {}, addEventListener(e, f) { this.click = f }, ops: [], setPaint() {}, drawLine(a) { this.ops.push(['l', a]) }, drawCircle(a) { this.ops.push(['c', a]) } }; live.push(w); return w },
-    deleteWidget: (w) => { live = live.filter((x) => x !== w) }, widget: names(), align: names(), event: names()
+    createWidget: (t, p, parent) => { const w = { parent, createWidget: (a, b) => hmUI.createWidget(a, b, w),  t, p, setEnable() {}, addEventListener(e, f) { this.click = f }, ops: [], setPaint() {}, drawLine(a) { this.ops.push(['l', a]) }, drawCircle(a) { this.ops.push(['c', a]) } }; live.push(w); return w },
+    deleteWidget: (w) => { live = live.filter((x) => x !== w && x.parent !== w) }, widget: names(), align: names(), event: names()
   }
   const jobs = []
   const run = async () => { for (let i = 0; i < 5; i++) { await new Promise((r) => setImmediate(r)); while (jobs.length) jobs.shift()() } }
@@ -70,6 +71,7 @@ assert(/^Vollmond war heute 02:2[89]$/.test(moon.last), moon.last)
     Time: class { getTime() { return NOW } getHours() { return 17 } getMinutes() { return 25 } },
     Geolocation: class { start() {} stop() {} onChange(f) { fix = f } offChange() {} getStatus() { return gpsStatus } getLatitude() { return LAT } getLongitude() { return LON } },
     Weather: class { getForecast() { return { cityName: city } } },
+    setScrollMode: (o) => (turn = o.options.modeParams.on_page), swipeToIndex: ({ index }) => (shown = index), SCROLL_MODE_SWIPER_HORIZONTAL: 'H', SCROLL_ANIMATION_NONE: 'N',
     push: (o) => (pushed = o), SecondaryWidget: (w) => (widget = w),
     ShareTypedStorage: class { getString(k, d) { return DB[k] || d } putString(k, v) { DB[k] = v } },
     onGesture: (o) => (gesture = o.callback), offGesture() {}, GESTURE_LEFT: 'L', GESTURE_RIGHT: 'R', setPageBrightTime() {},
@@ -82,15 +84,22 @@ assert(/^Vollmond war heute 02:2[89]$/.test(moon.last), moon.last)
     } }),
     Page: (p) => (page = p),
     setTimeout: (f, ms) => (ms < 1000 ? jobs.push(f) : 0), clearTimeout() {}, setInterval: () => 1, clearInterval() {},
-    Date: class extends Date { static now() { return NOW } }
+    Date: class extends Date { static now() { return clockMs } }
   }, {})
-  const open = async (params) => { live = []; load(['page/astro.js', 'page/util.js', 'page/views.js', 'page/index.js'], env, ''); page.onInit(params); page.build(); await run() }
+  const open = async (params) => { live = []; shown = 0; load(['page/astro.js', 'page/util.js', 'page/views.js', 'page/index.js'], env, ''); page.onInit(params); page.build(); await run() }
   const SHOTS = []
-  const shot = () => SHOTS.push(live.map((w) => ({ t: w.t, p: w.p, ops: w.ops })))
-  const texts = () => live.map((w) => w.p.text).filter(Boolean).join(' | ')
+  // sichtbar ist die aktuelle Seite, mit Ortsauswahl nur diese
+  const pageOf = (n) => live.find((w) => w.t === 'VIEW_CONTAINER' && w.p.page === n)
+  const visible = () => {
+    const top = live.find((w) => w.t === 'VIEW_CONTAINER' && w.p.z_index === 1) || pageOf(shown)
+    return top ? live.filter((w) => w.parent === top) : live
+  }
+  const shot = () => SHOTS.push(visible().map((w) => ({ t: w.t, p: w.p, ops: w.ops })))
+  const texts = () => visible().map((w) => w.p.text).filter(Boolean).join(' | ')
   const has = (s) => assert(texts().includes(s), 'fehlt: ' + s + ' in ' + texts())
-  const swipe = async (g) => { const r = gesture(g); await run(); return r }
-  const tap = async (s) => { live.find((w) => w.t === 'BUTTON' && w.p.text.includes(s)).p.click_func(); await run() }
+  let clockMs = NOW
+  const swipe = async (g) => { shown = Math.max(0, Math.min(2, shown + (g === 'L' ? 1 : -1))); turn(shown); clockMs += 1000; const r = gesture(g); await run(); return r }
+  const tap = async (s) => { visible().find((w) => w.t === 'BUTTON' && w.p.text.includes(s)).p.click_func(); await run() }
 
   await open(); has('Suche Standort')
   gpsStatus = 'A'; fix(); await run()
@@ -119,7 +128,8 @@ assert(/^Vollmond war heute 02:2[89]$/.test(moon.last), moon.last)
   await show(); has('Altona'); has('Vollmond in 29 Tagen'); grab()
   live.find((w) => w.click).click(); assert.deepStrictEqual(pushed, { url: 'page/index', params: '1' })
   // Antippen öffnet die App beim Mond
-  page.onDestroy(); await open('1'); has('abnehmend'); page.onDestroy()
+  page.onDestroy(); await open('1'); assert.strictEqual(shown, 1); has('abnehmend')
+  shown = 0; turn(0); assert.strictEqual(gesture('R'), true); page.onDestroy() // gerade erst umgeblättert: nicht schließen
   for (const k of Object.keys(DB)) delete DB[k]
   await show(); has('Noch kein Standort')
   // erster Start ohne GPS: grober Ort aus dem Wetter, GPS ersetzt ihn

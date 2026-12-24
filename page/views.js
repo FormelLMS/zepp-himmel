@@ -13,8 +13,9 @@ export function makeUi() {
   let widgets = []
   const ui = {
     tappable: null,
+    target: null, // Seiten-Container, sonst der Bildschirm
     make: (type, props) => {
-      const w = hmUI.createWidget(type, props)
+      const w = (ui.target || hmUI).createWidget(type, props)
       widgets.push(w)
       return w
     },
@@ -113,7 +114,11 @@ export function tideBody(ui, tide, now, clock, offline) {
   text(92, 17, 'Pegel ' + tide.name + (tide.km ? ' · ' + tide.km + ' km' : ''), GOLD, 50, 380)
   text(122, 22, next.high ? 'Flut · Wasser steigt' : 'Ebbe · Wasser fällt', SEA)
   text(152, 34, (next.high ? 'Hochwasser in ' : 'Niedrigwasser in ') + span(next.t * 1000 - now))
-  curve(ui, tide, now, clock)
+  try {
+    curve(ui, tide, now, clock)
+  } catch (e) {
+    text(245, 18, 'Kurve nicht darstellbar', SOFT)
+  }
   coming.slice(0, 3).forEach((e, i) => {
     const x = 76 + i * 112
     text(334, 18, e.high ? '▲ Hoch' : '▼ Niedrig', SEA, x, 104)

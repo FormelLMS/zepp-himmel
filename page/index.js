@@ -1,8 +1,9 @@
 import * as hmUI from '@zos/ui'
 import { Time, Geolocation, Weather } from '@zos/sensor'
 import { ShareTypedStorage } from '@zos/storage'
-import { onGesture, offGesture, GESTURE_LEFT, GESTURE_RIGHT } from '@zos/interaction'
+import { onGesture, offGesture, GESTURE_RIGHT } from '@zos/interaction'
 import { setPageBrightTime } from '@zos/display'
+import { setScrollMode, swipeToIndex, SCROLL_MODE_SWIPER_HORIZONTAL, SCROLL_ANIMATION_NONE } from '@zos/page'
 import { BasePage } from '@zeppos/zml/base-page'
 import { clockFor, offsetOf, distanceKm } from './util'
 import { makeUi, sunView, moonView, tideBody, WHITE, SOFT, BLUE, SEA, RED } from './views'
@@ -36,6 +37,9 @@ Page(
       let db = null
       let data = { here: null, favs: [], tides: {} }
       let view = this.state.view
+      let turned = 0 // Zeitpunkt des letzten Seitenwechsels
+      let pages = []
+      let overlay = null // Ortsauswahl über den Seiten
       let choice = -1 // -1 = aktueller Standort, sonst Nummer des Favoriten
       let picking = false
       let gps = 'search'
@@ -78,12 +82,6 @@ Page(
         if (note) text(82, 17, note, SOFT)
         return note
       }
-      const dots = () => {
-        for (let i = 0; i < 3; i++) {
-          ui.make(hmUI.widget.CIRCLE, { center_x: 218 + i * 22, center_y: 456, radius: 6, color: i === view ? WHITE : 0x555560 })
-        }
-      }
-
       // lädt Gezeiten und merkt sie sich
       const getTide = (place, maxKm) => {
         const key = place.lat.toFixed(2) + ',' + place.lon.toFixed(2) + ',' + maxKm
@@ -166,20 +164,65 @@ Page(
         if (!data.favs.length) text(180, 18, 'Favoriten in der Zepp-App anlegen', SOFT)
       }
 
-      const draw = () => {
-        clear()
-        if (picking) return picker()
-        const now = Date.now()
-        const clock = clockFor(now, offset())
-        const place = selected()
-        if (place && view < 2) [sunView, moonView][view](ui, header, place, now, clock)
+      // drei Seiten nebeneinander: die Uhr verschiebt sie mit dem Finger
+      const setupPages = () => {
+        setScrollMode({
+          mode: SCROLL_MODE_SWIPER_HORIZONTAL,
+          options: {
+            width: 480,
+            count: 3,
+            modeParams: {
+              on_page: (i) => {
+                view = i
+                turned = Date.now()
+              }
+            }
+          }
+        })
+        pages = [0, 1, 2].map((i) => hmUI.createWidget(hmUI.widget.VIEW_CONTAINER, { x: 0, y: 0, w: 480, h: 480, page: i, bounce: 0 }))
+        hmUI.createWidget(hmUI.widget.PAGE_INDICATOR, {
+          x: 0, y: 450, w: 480, h: 12, align_h: hmUI.align.CENTER_H, h_space: 10,
+          select_src: 'dot_on.png', unselect_src: 'dot_off.png'
+        })
+        if (view) swipeToIndex({ index: view, animation: SCROLL_ANIMATION_NONE })
+      }
+      const closeOverlay = () => {
+        if (overlay) hmUI.deleteWidget(overlay)
+        overlay = null
+      }
+
+      const drawPage = (n, place, now, clock) => {
+        if (place && n < 2) [sunView, moonView][n](ui, header, place, now, clock)
         else if (place) tideView(place, now, clock)
         else {
-          image('sun_night.png')
+          image(['sun_night.png', 'moon_bg.png', 'sea_bg.png'][n])
           header(null)
           text(210, 24, gps === 'none' ? 'Kein GPS – bitte nach draußen' : 'Suche Standort…', SEA)
         }
-        dots()
+      }
+
+      const draw = () => {
+        clear()
+        closeOverlay()
+        const now = Date.now()
+        const clock = clockFor(now, offset())
+        const place = selected()
+        pages.forEach((page, n) => {
+          ui.target = page
+          try {
+            drawPage(n, place, now, clock)
+          } catch (e) {
+            text(200, 22, 'Fehler: ' + (e && e.message ? e.message : e), RED)
+          }
+        })
+        ui.target = null
+        if (picking) {
+          overlay = hmUI.createWidget(hmUI.widget.VIEW_CONTAINER, { x: 0, y: 0, w: 480, h: 480, z_index: 1, scroll_enable: 0 })
+          overlay.createWidget(hmUI.widget.FILL_RECT, { x: 0, y: 0, w: 480, h: 480, color: 0x000000 })
+          ui.target = overlay
+          picker()
+          ui.target = null
+        }
       }
 
       // ---------- Standort und Handy ----------
@@ -258,26 +301,16 @@ Page(
         onGesture({
           callback: (g) => {
             if (picking) {
-              if (g === GESTURE_RIGHT) {
-                picking = false
-                redraw()
-                return true
-              }
-              return false
-            }
-            if (g === GESTURE_LEFT) {
-              if (view < 2) view++
+              if (g !== GESTURE_RIGHT) return false
+              picking = false
               redraw()
               return true
             }
-            if (g === GESTURE_RIGHT && view > 0) {
-              view--
-              redraw()
-              return true
-            }
-            return false
+            // rechts wischen schließt die App nur auf der ersten Seite
+            return g === GESTURE_RIGHT && (view > 0 || Date.now() - turned < 600)
           }
         })
+        setupPages()
         data.tides = data.tides || {}
         startGps()
         draw()
