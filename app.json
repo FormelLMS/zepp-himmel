@@ -1,0 +1,35 @@
+{
+  "configVersion": "v3",
+  "app": {
+    "appId": 1096274,
+    "appName": "Himmel",
+    "appType": "app",
+    "version": { "code": 1, "name": "1.0.0" },
+    "vender": "Dennis",
+    "description": "Sonne, Mond und Gezeiten",
+    "icon": "icon.png",
+    "cover": ["icon.png"]
+  },
+  "permissions": ["device:os.geolocation"],
+  "runtime": { "apiVersion": { "compatible": "4.0.0", "target": "4.0.0", "minVersion": "4.0.0" } },
+  "targets": {
+    "balance2": {
+      "module": {
+        "page": { "pages": ["page/index"] },
+        "app-side": { "path": "app-side/index" },
+        "setting": { "path": "setting/index" }
+      },
+      "platforms": [
+        { "name": "Lyon", "deviceSource": 9568512 },
+        { "name": "LyonWN", "deviceSource": 9568513 },
+        { "name": "LyonW", "deviceSource": 9568515 }
+      ],
+      "designWidth": 480
+    }
+  },
+  "i18n": {
+    "en-US": { "appName": "Himmel", "icon": "icon.png" },
+    "de-DE": { "appName": "Himmel", "icon": "icon.png" }
+  },
+  "defaultLanguage": "en-US"
+}

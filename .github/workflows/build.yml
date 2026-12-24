@@ -1,0 +1,58 @@
+name: Himmel bauen
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install -g @zeppos/zeus-cli@1.10.3
+      - name: Abhängigkeiten und Pegelliste
+        run: |
+          npm install --no-audit --no-fund
+          node tools/gen-stations.js
+      - name: Bauen
+        run: |
+          set -o pipefail
+          ZPM=$(find "$(npm root -g)" -path '*@zeppos/zpm/bin/index.js' | head -1)
+          test -n "$ZPM" || { echo "zpm nicht gefunden"; exit 1; }
+          sed -i "s/\"code\": *[0-9]*/\"code\": ${GITHUB_RUN_NUMBER}/; s/\"name\": *\"1\.0\.0\"/\"name\": \"1.0.${GITHUB_RUN_NUMBER}\"/" app.json
+          # Apps nimmt Zepp per QR-Code nur als Preview-Paket an
+          node "$ZPM" preview . 2>&1 | tee build.log
+      - name: Installationsseite
+        run: |
+          ZAB=$(ls dist/*.zab | head -1)
+          test -n "$ZAB" || { echo "Kein Paket gebaut"; exit 1; }
+          mkdir tmp site && unzip -q "$ZAB" -d tmp
+          ZPK=$(find tmp -name '*.zpk' | head -1)
+          test -n "$ZPK" || { echo "Keine .zpk im Paket"; exit 1; }
+          cp "$ZPK" "site/himmel-${GITHUB_RUN_NUMBER}.zpk"
+          sed "s/__FILE__/himmel-${GITHUB_RUN_NUMBER}.zpk/; s/__VER__/1.0.${GITHUB_RUN_NUMBER}/" install/page.html > site/index.html
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.first.outputs.page_url || steps.second.outputs.page_url }}
+    steps:
+      - id: first
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+      - if: steps.first.outcome == 'failure'
+        run: sleep 60
+      - id: second
+        if: steps.first.outcome == 'failure'
+        uses: actions/deploy-pages@v4

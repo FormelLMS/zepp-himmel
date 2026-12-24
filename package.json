@@ -1,0 +1,5 @@
+{
+  "name": "zepp-himmel",
+  "private": true,
+  "dependencies": { "@zeppos/zml": "0.0.50" }
+}

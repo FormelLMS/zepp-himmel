@@ -1,0 +1,109 @@
+// Trockentest ohne Uhr: node tools/test.js
+const fs = require('fs')
+const assert = require('assert')
+const read = (f) => fs.readFileSync(__dirname + '/../' + f, 'utf8')
+  .replace(/^import .*$/gm, '').replace(/^const DAY = 864e5$/m, (m) => (f === 'page/astro.js' ? 'var DAY = 864e5' : m)).replace(/^export const DAY = 864e5$/m, '').replace(/^export (?=(async )?(const|function))/gm, '')
+const load = (files, env, ret) =>
+  new Function(...Object.keys(env), files.map(read).join('\n') + '\nreturn {' + ret + '}')(...Object.values(env))
+
+const lib = load(['page/astro.js', 'page/util.js'], {}, 'clockFor, sunInfo, moonInfo, moonPhaseAround')
+const NOW = Date.UTC(2026, 11, 24, 16, 25)
+const LAT = 53.551, LON = 9.993
+const clock = lib.clockFor(NOW, 60)
+const near = (got, want, tol, what) => assert(Math.abs(got - want) <= tol * 60000, what + ': ' + clock.time(got))
+const at = (d, h, m, month = 11, year = 2026) => Date.UTC(year, month, d, h - 1, m)
+const sun = lib.sunInfo(NOW, clock, LAT, LON)
+// Sollwerte mit PyEphem berechnet
+near(sun.today.rise, at(24, 8, 35), 1.5, 'Sonnenaufgang')
+near(sun.today.set, at(24, 16, 4), 1.5, 'Sonnenuntergang')
+const moon = lib.moonInfo(NOW, clock, LAT, LON)
+near(moon.times.rise, at(24, 16, 9), 4, 'Mondaufgang')
+near(moon.times.set, at(24, 9, 31), 4, 'Monduntergang')
+near(lib.moonPhaseAround(NOW, 0.5).next, at(22, 13, 17, 0, 2027), 5, 'Vollmond')
+near(lib.moonPhaseAround(NOW, 0).next, at(7, 21, 24, 0, 2027), 5, 'Neumond')
+assert.strictEqual(moon.percent, 99)
+assert.strictEqual(moon.trend, 'abnehmend')
+assert.strictEqual(moon.full, 'Vollmond in 29 Tagen (22.01.)')
+assert(/^Vollmond war heute 02:2[89]$/.test(moon.last), moon.last)
+
+;(async () => {
+  // ---------- Handy-Dienst mit nachgebauten Antworten (Form wie BSH/OSM) ----------
+  const svc = load(['app-side/service.js'], { STATIONS: [] }, 'place, favorites, tide')
+  const iso = (ms) => new Date(ms + 3600000).toISOString().replace('T', ' ').slice(0, 19) + '+01:00'
+  const H = 3600000
+  const feature = { properties: {
+    gauge_label: 'Cuxhaven, Steubenhöft',
+    high_water_low_water: [-4, 2, 8, 14].map((h, i) => ({ event_timestamp: iso(NOW + h * H), event: i % 2 ? 'HW' : 'NW', forecast_deviation: '+0,3 m' })),
+    curve: Array.from({ length: 200 }, (_, i) => ({ timestamp: iso(NOW - 5 * H + i * 600000), tidal_prediction: String(500 + Math.round(150 * Math.sin(i / 12))) }))
+  } }
+  let asked = []
+  const fetcher = async ({ url }) => {
+    asked.push(url)
+    if (url.includes('reverse')) return { status: 200, body: { address: { suburb: 'Altona', town: 'Hamburg' } } }
+    if (url.includes('search')) return { status: 200, body: JSON.stringify([{ name: 'Cuxhaven', lat: '53.86', lon: '8.70' }]) }
+    return { status: 200, body: { features: [feature] } }
+  }
+  assert.strictEqual((await svc.place({ lat: LAT, lon: LON }, fetcher)).name, 'Altona')
+  const store = { m: { fav1: '"Cuxhaven"' }, getItem(k) { return this.m[k] }, setItem(k, v) { this.m[k] = v } }
+  const favs = (await svc.favorites(store, fetcher)).list
+  assert.deepStrictEqual(favs, [{ name: 'Cuxhaven', lat: 53.86, lon: 8.7 }])
+  const stations = [['Cuxhaven, Steubenhöft', 53.86778, 8.7175]]
+  asked = []
+  const inland = await svc.tide({ lat: LAT, lon: LON, maxKm: 25 }, fetcher, stations, NOW)
+  assert(inland.none && inland.km > 50 && !asked.length)
+  const coast = await svc.tide({ lat: 53.86, lon: 8.7, maxKm: 40 }, fetcher, stations, NOW)
+  assert(coast.events.length === 4 && coast.curve.length > 20)
+
+  // ---------- Uhr-Seite ----------
+  let live = [], gesture, page
+  const names = () => new Proxy({}, { get: (_, k) => k })
+  const hmUI = {
+    createWidget: (t, p) => { const w = { t, p, setEnable() {}, ops: [], setPaint() {}, drawLine(a) { this.ops.push(['l', a]) }, drawCircle(a) { this.ops.push(['c', a]) } }; live.push(w); return w },
+    deleteWidget: (w) => { live = live.filter((x) => x !== w) }, widget: names(), align: names()
+  }
+  const jobs = []
+  const run = async () => { for (let i = 0; i < 5; i++) { await new Promise((r) => setImmediate(r)); while (jobs.length) jobs.shift()() } }
+  const DB = {}
+  let fix = () => {}, gpsStatus = 'V', phone = true
+  const env = Object.assign({
+    hmUI,
+    Time: class { getTime() { return NOW } getHours() { return 17 } getMinutes() { return 25 } },
+    Geolocation: class { start() {} stop() {} onChange(f) { fix = f } offChange() {} getStatus() { return gpsStatus } getLatitude() { return LAT } getLongitude() { return LON } },
+    ShareTypedStorage: class { getString(k, d) { return DB[k] || d } putString(k, v) { DB[k] = v } },
+    onGesture: (o) => (gesture = o.callback), offGesture() {}, GESTURE_LEFT: 'L', GESTURE_RIGHT: 'R', setPageBrightTime() {},
+    BasePage: (o) => Object.assign(o, { request: async (r) => {
+      if (!phone) throw new Error('offline')
+      if (r.method === 'PLACE') return { name: 'Altona' }
+      if (r.method === 'FAVS') return { list: favs }
+      return svc.tide(r, fetcher, stations, NOW)
+    } }),
+    Page: (p) => (page = p),
+    setTimeout: (f, ms) => (ms < 1000 ? jobs.push(f) : 0), clearTimeout() {}, setInterval: () => 1, clearInterval() {},
+    Date: class extends Date { static now() { return NOW } }
+  }, {})
+  const open = async () => { live = []; load(['page/astro.js', 'page/util.js', 'page/index.js'], env, ''); page.build(); await run() }
+  const SHOTS = []
+  const shot = () => SHOTS.push(live.map((w) => ({ t: w.t, p: w.p, ops: w.ops })))
+  const texts = () => live.map((w) => w.p.text).filter(Boolean).join(' | ')
+  const has = (s) => assert(texts().includes(s), 'fehlt: ' + s + ' in ' + texts())
+  const swipe = async (g) => { const r = gesture(g); await run(); return r }
+  const tap = async (s) => { live.find((w) => w.t === 'BUTTON' && w.p.text.includes(s)).p.click_func(); await run() }
+
+  await open(); has('Suche Standort')
+  gpsStatus = 'A'; fix(); await run()
+  has('Altona'); has(clock.time(sun.today.rise)); has('Sonnenaufgang in'); shot()
+  await swipe('L'); has('99 %  abnehmend'); has('Vollmond in 29 Tagen'); shot()
+  await swipe('L'); has('keine Gezeiten'); has('★ Cuxhaven'); shot()
+  await tap('★ Cuxhaven'); has('Pegel Cuxhaven'); has('Hochwasser in 2:00'); shot()
+  assert(live.some((w) => w.t === 'CANVAS'))
+  await tap('★ Cuxhaven'); has('Ort wählen'); await tap('Aktueller'); has('keine Gezeiten')
+  await swipe('R'); await swipe('R'); has('Tageslänge')
+  assert.strictEqual(gesture('R'), false)
+  // neu geöffnet ohne Handy und GPS: letzter Stand
+  page.onDestroy(); phone = false; gpsStatus = 'V'
+  await open(); has('Altona'); has('letzter Ort')
+  await swipe('L'); await swipe('L'); has('keine Gezeiten')
+  assert(!texts().includes('Fehler'))
+  if (process.env.SHOTS) fs.writeFileSync(process.env.SHOTS, JSON.stringify(SHOTS))
+  console.log('Alle Prüfungen bestanden')
+})().catch((e) => { console.error(e); process.exit(1) })
