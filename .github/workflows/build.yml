@@ -37,7 +37,7 @@ jobs:
           ZPK=$(find tmp -name '*.zpk' | head -1)
           test -n "$ZPK" || { echo "Keine .zpk im Paket"; exit 1; }
           cp "$ZPK" "site/himmel-${GITHUB_RUN_NUMBER}.zpk"
-          sed "s/__FILE__/himmel-${GITHUB_RUN_NUMBER}.zpk/; s/__VER__/1.0.${GITHUB_RUN_NUMBER}/" install/page.html > site/index.html
+          sed "s/__FILE__/himmel-${GITHUB_RUN_NUMBER}.zpk/; s/__VER__/1.0.$((GITHUB_RUN_NUMBER+100))/" install/page.html > site/index.html
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
