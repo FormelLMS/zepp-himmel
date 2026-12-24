@@ -58,30 +58,33 @@ assert(/^Vollmond war heute 02:2[89]$/.test(moon.last), moon.last)
   let live = [], gesture, page
   const names = () => new Proxy({}, { get: (_, k) => k })
   const hmUI = {
-    createWidget: (t, p) => { const w = { t, p, setEnable() {}, ops: [], setPaint() {}, drawLine(a) { this.ops.push(['l', a]) }, drawCircle(a) { this.ops.push(['c', a]) } }; live.push(w); return w },
-    deleteWidget: (w) => { live = live.filter((x) => x !== w) }, widget: names(), align: names()
+    createWidget: (t, p) => { const w = { t, p, setEnable() {}, addEventListener(e, f) { this.click = f }, ops: [], setPaint() {}, drawLine(a) { this.ops.push(['l', a]) }, drawCircle(a) { this.ops.push(['c', a]) } }; live.push(w); return w },
+    deleteWidget: (w) => { live = live.filter((x) => x !== w) }, widget: names(), align: names(), event: names()
   }
   const jobs = []
   const run = async () => { for (let i = 0; i < 5; i++) { await new Promise((r) => setImmediate(r)); while (jobs.length) jobs.shift()() } }
   const DB = {}
-  let fix = () => {}, gpsStatus = 'V', phone = true
+  let fix = () => {}, gpsStatus = 'V', phone = true, city = '', pushed = null, widget
   const env = Object.assign({
     hmUI,
     Time: class { getTime() { return NOW } getHours() { return 17 } getMinutes() { return 25 } },
     Geolocation: class { start() {} stop() {} onChange(f) { fix = f } offChange() {} getStatus() { return gpsStatus } getLatitude() { return LAT } getLongitude() { return LON } },
+    Weather: class { getForecast() { return { cityName: city } } },
+    push: (o) => (pushed = o), SecondaryWidget: (w) => (widget = w),
     ShareTypedStorage: class { getString(k, d) { return DB[k] || d } putString(k, v) { DB[k] = v } },
     onGesture: (o) => (gesture = o.callback), offGesture() {}, GESTURE_LEFT: 'L', GESTURE_RIGHT: 'R', setPageBrightTime() {},
     BasePage: (o) => Object.assign(o, { request: async (r) => {
       if (!phone) throw new Error('offline')
       if (r.method === 'PLACE') return { name: 'Altona' }
       if (r.method === 'FAVS') return { list: favs }
+      if (r.method === 'GEOCODE') return { lat: 53.55, lon: 9.99 }
       return svc.tide(r, fetcher, stations, NOW)
     } }),
     Page: (p) => (page = p),
     setTimeout: (f, ms) => (ms < 1000 ? jobs.push(f) : 0), clearTimeout() {}, setInterval: () => 1, clearInterval() {},
     Date: class extends Date { static now() { return NOW } }
   }, {})
-  const open = async () => { live = []; load(['page/astro.js', 'page/util.js', 'page/index.js'], env, ''); page.build(); await run() }
+  const open = async (params) => { live = []; load(['page/astro.js', 'page/util.js', 'page/views.js', 'page/index.js'], env, ''); page.onInit(params); page.build(); await run() }
   const SHOTS = []
   const shot = () => SHOTS.push(live.map((w) => ({ t: w.t, p: w.p, ops: w.ops })))
   const texts = () => live.map((w) => w.p.text).filter(Boolean).join(' | ')
@@ -104,6 +107,25 @@ assert(/^Vollmond war heute 02:2[89]$/.test(moon.last), moon.last)
   await open(); has('Altona'); has('letzter Ort')
   await swipe('L'); await swipe('L'); has('keine Gezeiten')
   assert(!texts().includes('Fehler'))
+  // ---------- Widget (ohne Handy und GPS) ----------
+  const show = async () => {
+    live = []
+    load(['page/astro.js', 'page/util.js', 'page/views.js', 'secondary-widget/index.js'], env, '')
+    widget.build(); widget.onResume(); await run()
+    assert(!texts().includes('Fehler'), texts())
+  }
+  const WIDGETS = []
+  const grab = () => WIDGETS.push(live.map((w) => ({ t: w.t, p: w.p, ops: w.ops })))
+  await show(); has('Altona'); has('Vollmond in 29 Tagen'); grab()
+  live.find((w) => w.click).click(); assert.deepStrictEqual(pushed, { url: 'page/index', params: '1' })
+  // Antippen öffnet die App beim Mond
+  page.onDestroy(); await open('1'); has('abnehmend'); page.onDestroy()
+  for (const k of Object.keys(DB)) delete DB[k]
+  await show(); has('Noch kein Standort')
+  // erster Start ohne GPS: grober Ort aus dem Wetter, GPS ersetzt ihn
+  phone = true; city = 'Hamburg'; await open(); has('≈ Hamburg'); has('Wetter-Ort'); has('Tageslänge')
+  gpsStatus = 'A'; fix(); await run(); has('Altona'); assert(!texts().includes('≈'))
+  if (process.env.WIDGETS) fs.writeFileSync(process.env.WIDGETS, JSON.stringify(WIDGETS))
   if (process.env.SHOTS) fs.writeFileSync(process.env.SHOTS, JSON.stringify(SHOTS))
   console.log('Alle Prüfungen bestanden')
 })().catch((e) => { console.error(e); process.exit(1) })

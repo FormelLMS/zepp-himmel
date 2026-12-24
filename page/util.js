@@ -89,3 +89,12 @@ export const distanceKm = (a, b, c, d) => {
   const y = c - a
   return Math.sqrt(x * x + y * y) * 111.2
 }
+
+export const NEAR_KM = 25 // bis zu dieser Entfernung zählt ein Pegel als "hier"
+export const FAV_KM = 40
+// Versatz der Uhr zu UTC in Minuten
+export const offsetOf = (sensor) => {
+  const utc = Math.floor(sensor.getTime() / 60000) % 1440
+  const local = sensor.getHours() * 60 + sensor.getMinutes()
+  return Math.round((((local - utc + 2160) % 1440) - 720) / 15) * 15
+}

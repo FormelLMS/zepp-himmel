@@ -23,6 +23,11 @@ export async function place(req, fetcher) {
   return { name: name || (d && d.name) || '' }
 }
 
+export async function geocode(req, fetcher) {
+  const d = await getJson(fetcher, NOMINATIM + 'search?format=jsonv2&limit=1&q=' + encodeURIComponent(req.q))
+  return d && d[0] ? { lat: Number(d[0].lat), lon: Number(d[0].lon) } : {}
+}
+
 export async function favorites(store, fetcher) {
   let cache = {}
   try {
@@ -77,6 +82,7 @@ export async function tide(req, fetcher, stations = STATIONS, now = Date.now()) 
 
 export async function handle(req, store, fetcher) {
   if (req.method === 'PLACE') return place(req, fetcher)
+  if (req.method === 'GEOCODE') return geocode(req, fetcher)
   if (req.method === 'FAVS') return favorites(store, fetcher)
   if (req.method === 'TIDE') return tide(req, fetcher)
   return undefined
