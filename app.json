@@ -10,7 +10,7 @@
     "icon": "icon.png",
     "cover": ["icon.png"]
   },
-  "permissions": ["device:os.geolocation"],
+  "permissions": ["data:os.device.info", "device:os.geolocation"],
   "runtime": { "apiVersion": { "compatible": "4.0.0", "target": "4.0.0", "minVersion": "4.0.0" } },
   "targets": {
     "balance2": {
