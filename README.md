@@ -1,12 +1,38 @@
-# zepp-himmel
+# Himmel – Sonne, Mond und Gezeiten
 
-Sonne, Mond und Gezeiten für die Amazfit Balance 2 (Zepp OS). Wischen wechselt die Ansicht, Tippen auf den Ort öffnet die Favoriten.
+App für die Amazfit Balance 2 (Zepp OS).
 
-- Widget (Mond): auf dem Watchface nach links wischen → lange drücken → ganz rechts „Himmel“ hinzufügen. Zeigt den Stand vom letzten Öffnen der App; Antippen öffnet die App.
+<p>
+<img src="docs/bilder/himmel-sonne.png" width="240" alt="sonne">
+<img src="docs/bilder/himmel-mond.png" width="240" alt="mond">
+<img src="docs/bilder/himmel-gezeiten.png" width="240" alt="gezeiten">
+</p>
 
+<sub>Ansichten aus dem App-Code gerendert, mit Beispieldaten.</sub>
+
+## Funktionen
+
+- Sonnenauf- und -untergang, Tageslänge
+- Mondphase, Mondauf- und -untergang, nächster Vollmond
+- Gezeiten der deutschen Nordseeküste
+- Fünf Favoritenorte
+- Mond-Widget
+
+## Bedienung
+
+- Wischen wechselt die Ansicht, Tippen auf den Ort öffnet die Favoriten.
 - Favoriten: Zepp-App → App-Einstellungen → „Ort 1–5“
-- Bauen: Push auf `main`, danach QR-Code auf GitHub Pages
-- Tests: `node tools/test.js`
-- Gezeiten nur deutsche Nordseeküste. Nicht zur Navigation.
+- Widget: auf dem Watchface nach links wischen → lange drücken → ganz rechts „Himmel“ hinzufügen. Es zeigt den Stand vom letzten Öffnen der App.
 
-Daten: Ortsnamen © OpenStreetMap-Mitwirkende. Gezeiten © Bundesamt für Seeschifffahrt und Hydrographie (BSH), CC BY 4.0, gekürzt.
+## Installation
+
+1. [Installationsseite](https://formellms.github.io/zepp-himmel/) öffnen.
+2. In der Zepp-App den Entwicklermodus aktivieren und den QR-Code scannen.
+
+## Entwickeln
+
+Push auf `main` baut die App. Tests: `node tools/test.js`
+
+## Hinweise und Daten
+
+Gezeiten nicht zur Navigation verwenden. Ortsnamen © OpenStreetMap-Mitwirkende. Gezeiten © Bundesamt für Seeschifffahrt und Hydrographie (BSH), CC BY 4.0, gekürzt.
