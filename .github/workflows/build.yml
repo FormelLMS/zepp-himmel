@@ -26,7 +26,7 @@ jobs:
           set -o pipefail
           ZPM=$(find "$(npm root -g)" -path '*@zeppos/zpm/bin/index.js' | head -1)
           test -n "$ZPM" || { echo "zpm nicht gefunden"; exit 1; }
-          sed -i "s/\"code\": *[0-9]*/\"code\": ${GITHUB_RUN_NUMBER}/; s/\"name\": *\"1\.0\.0\"/\"name\": \"1.0.${GITHUB_RUN_NUMBER}\"/" app.json
+          sed -i "s/\"code\": *[0-9]*/\"code\": $((GITHUB_RUN_NUMBER+100))/; s/\"name\": *\"1\.0\.0\"/\"name\": \"1.0.$((GITHUB_RUN_NUMBER+100))\"/" app.json
           # Apps nimmt Zepp per QR-Code nur als Preview-Paket an
           node "$ZPM" preview . 2>&1 | tee build.log
       - name: Installationsseite
