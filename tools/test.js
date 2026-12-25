@@ -57,10 +57,10 @@ assert(/^Vollmond war heute 02:2[89]$/.test(moon.last), moon.last)
   // ---------- Uhr-Seite ----------
   let live = [], gesture, page
   const names = () => new Proxy({}, { get: (_, k) => k })
-  let turn, shown = 0
+  let tick, turn, shown = 0, made = 0, updated = 0, gpsStarts = 0, minute = 25
   const hmUI = {
-    createWidget: (t, p, parent) => { const w = { parent, createWidget: (a, b) => hmUI.createWidget(a, b, w),  t, p, setEnable() {}, addEventListener(e, f) { this.click = f }, ops: [], setPaint() {}, drawLine(a) { this.ops.push(['l', a]) }, drawCircle(a) { this.ops.push(['c', a]) } }; live.push(w); return w },
-    deleteWidget: (w) => { live = live.filter((x) => x !== w && x.parent !== w) }, widget: names(), align: names(), event: names()
+    createWidget: (t, p, parent) => { if (t !== 'x') made++; const w = { setProperty(_, p) { this.p = p; updated++ }, parent, createWidget: (a, b) => hmUI.createWidget(a, b, w),  t, p, setEnable() {}, addEventListener(e, f) { this.click = f }, ops: [], setPaint() {}, drawLine(a) { this.ops.push(['l', a]) }, drawCircle(a) { this.ops.push(['c', a]) } }; live.push(w); return w },
+    deleteWidget: (w) => { live = live.filter((x) => x !== w && x.parent !== w) }, widget: names(), align: names(), event: names(), prop: names()
   }
   const jobs = []
   const run = async () => { for (let i = 0; i < 5; i++) { await new Promise((r) => setImmediate(r)); while (jobs.length) jobs.shift()() } }
@@ -68,8 +68,8 @@ assert(/^Vollmond war heute 02:2[89]$/.test(moon.last), moon.last)
   let fix = () => {}, gpsStatus = 'V', phone = true, city = '', pushed = null, widget
   const env = Object.assign({
     hmUI,
-    Time: class { getTime() { return NOW } getHours() { return 17 } getMinutes() { return 25 } },
-    Geolocation: class { start() {} stop() {} onChange(f) { fix = f } offChange() {} getStatus() { return gpsStatus } getLatitude() { return LAT } getLongitude() { return LON } },
+    Time: class { getTime() { return NOW } getHours() { return 17 } getMinutes() { return minute } },
+    Geolocation: class { start() { gpsStarts++ } stop() {} onChange(f) { fix = f } offChange() {} getStatus() { return gpsStatus } getLatitude() { return LAT } getLongitude() { return LON } },
     Weather: class { getForecast() { return { cityName: city } } },
     setScrollMode: (o) => (turn = o.options.modeParams.on_page), swipeToIndex: ({ index }) => (shown = index), SCROLL_MODE_SWIPER_HORIZONTAL: 'H', SCROLL_ANIMATION_NONE: 'N',
     push: (o) => (pushed = o), SecondaryWidget: (w) => (widget = w),
@@ -83,7 +83,7 @@ assert(/^Vollmond war heute 02:2[89]$/.test(moon.last), moon.last)
       return svc.tide(r, fetcher, stations, NOW)
     } }),
     Page: (p) => (page = p),
-    setTimeout: (f, ms) => (ms < 1000 ? jobs.push(f) : 0), clearTimeout() {}, setInterval: () => 1, clearInterval() {},
+    setTimeout: (f, ms) => (ms < 1000 ? jobs.push(f) : 0), clearTimeout() {}, setInterval: (f) => ((tick = f), 1), clearInterval() {},
     Date: class extends Date { static now() { return clockMs } }
   }, {})
   const open = async (params) => { live = []; shown = 0; load(['page/astro.js', 'page/util.js', 'page/views.js', 'page/index.js'], env, ''); page.onInit(params); page.build(); await run() }
@@ -112,7 +112,13 @@ assert(/^Vollmond war heute 02:2[89]$/.test(moon.last), moon.last)
   await swipe('R'); await swipe('R'); has('Tageslänge')
   assert.strictEqual(gesture('R'), false)
   // neu geöffnet ohne Handy und GPS: letzter Stand
-  page.onDestroy(); phone = false; gpsStatus = 'V'
+  // nichts Neues: nichts wird angefasst; eine Minute später nur geänderte Texte
+  await run(); made = updated = 0; tick(); await run(); assert.deepStrictEqual([made, updated], [0, 0])
+  clockMs += 60000; minute++; tick(); await run(); assert(made === 0 && updated > 0 && updated < 12, made + '/' + updated)
+  minute--; page.onDestroy()
+  // kurz danach neu geöffnet: kein neues GPS
+  gpsStarts = 0; gpsStatus = 'V'; await open(); assert.strictEqual(gpsStarts, 0); assert(!texts().includes('GPS'))
+  page.onDestroy(); phone = false; clockMs += 11 * 60000
   await open(); has('Altona'); has('letzter Ort')
   await swipe('L'); await swipe('L'); has('keine Gezeiten')
   assert(!texts().includes('Fehler'))

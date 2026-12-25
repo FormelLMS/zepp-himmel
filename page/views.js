@@ -9,33 +9,75 @@ export const BLUE = 0x8fd3ff
 export const SEA = 0xbfe6ff
 export const RED = 0xff6666
 
+// Ein "Slot" ist eine Seite: beim erneuten Zeichnen wird mit dem letzten Stand
+// verglichen und nur das angefasst, was sich geändert hat.
+export const makeSlot = (target) => ({ target, items: [] })
+
 export function makeUi() {
   let widgets = []
+  let spec = null // gesammelte Elemente, solange eine Seite gezeichnet wird
+
+  const create = (target, e) => {
+    const w = target.createWidget(e.type, e.props)
+    if (e.after) e.after(w)
+    return w
+  }
+
+  const apply = (slot, next) => {
+    const old = slot.items
+    const changed = next.map((e, i) => !old[i] || old[i].sig !== e.sig)
+    // anderer Aufbau oder geänderter Knopf: Seite komplett neu
+    const rebuild = old.length !== next.length || next.some((e, i) =>
+      old[i].type !== e.type || (changed[i] && (e.type === hmUI.widget.BUTTON || e.type === hmUI.widget.FILL_RECT)))
+    if (rebuild) {
+      old.forEach((o) => hmUI.deleteWidget(o.w))
+      next.forEach((e) => (e.w = create(slot.target, e)))
+    } else {
+      next.forEach((e, i) => {
+        e.w = old[i].w
+        if (!changed[i]) return
+        if (e.type === hmUI.widget.CANVAS) {
+          hmUI.deleteWidget(e.w)
+          e.w = create(slot.target, e)
+        } else {
+          e.w.setProperty(hmUI.prop.MORE, e.props)
+          if (e.after) e.after(e.w)
+        }
+      })
+    }
+    slot.items = next
+  }
+
   const ui = {
     tappable: null,
-    target: null, // Seiten-Container, sonst der Bildschirm
-    make: (type, props) => {
-      const w = (ui.target || hmUI).createWidget(type, props)
+    make: (type, props, after, key) => {
+      const e = { type, props, after, sig: JSON.stringify([props, key]) }
+      if (spec) return spec.push(e)
+      const w = create(hmUI, e)
       widgets.push(w)
       return w
+    },
+    frame: (slot, fn) => {
+      spec = []
+      try {
+        fn()
+      } finally {
+        const next = spec
+        spec = null
+        apply(slot, next)
+      }
     },
     clear: () => {
       widgets.forEach((w) => hmUI.deleteWidget(w))
       widgets = []
     },
-    image: (src, x = 0, y = 0) => {
-      const img = ui.make(hmUI.widget.IMG, { x, y, src })
-      if (ui.tappable) ui.tappable(img)
-      return img
-    },
-    text: (y, size, value, color = WHITE, x = 40, w = 400) => {
-      const t = ui.make(hmUI.widget.TEXT, {
+    image: (src, x = 0, y = 0) =>
+      ui.make(hmUI.widget.IMG, { x, y, src }, ui.tappable),
+    text: (y, size, value, color = WHITE, x = 40, w = 400) =>
+      ui.make(hmUI.widget.TEXT, {
         x, y, w, h: Math.round(size * 1.4), color, text_size: size, text: value,
         align_h: hmUI.align.CENTER_H, align_v: hmUI.align.CENTER_V
-      })
-      t.setEnable(false)
-      return t
-    }
+      }, (t) => t.setEnable(false))
   }
   return ui
 }
@@ -80,7 +122,9 @@ export function moonView(ui, header, place, now, clock) {
   text(422, 18, m.fresh, SOFT, 80, 320)
 }
 
-function curve(ui, tide, now, clock) {
+function curve(ui, tide, time, clock) {
+  // die Kurve rückt in 5-Minuten-Schritten weiter, dazwischen bleibt sie stehen
+  const now = Math.floor(time / 300000) * 300000
   const from = now - 3 * 3600000
   const to = now + 15 * 3600000
   const points = tide.curve.filter((p) => p[0] * 1000 >= from && p[0] * 1000 <= to)
@@ -88,22 +132,24 @@ function curve(ui, tide, now, clock) {
   const values = points.map((p) => p[1])
   const low = Math.min.apply(null, values)
   const range = Math.max(1, Math.max.apply(null, values) - low)
-  const canvas = ui.make(hmUI.widget.CANVAS, { x: 50, y: 200, w: 380, h: 120 })
   const px = (ms) => Math.round(((ms - from) / (to - from)) * 370) + 5
   const py = (v) => Math.round(105 - ((v - low) / range) * 90)
-  canvas.setPaint({ color: 0x7fe0ff, line_width: 5 })
-  for (let i = 1; i < points.length; i++) {
-    canvas.drawLine({ x1: px(points[i - 1][0] * 1000), y1: py(points[i - 1][1]), x2: px(points[i][0] * 1000), y2: py(points[i][1]), color: 0x7fe0ff })
-  }
-  canvas.drawLine({ x1: px(now), y1: 0, x2: px(now), y2: 118, color: WHITE })
-  for (let i = 1; i < points.length; i++) {
-    const a = points[i - 1][0] * 1000
-    const b = points[i][0] * 1000
-    if (now >= a && now <= b) {
-      const v = points[i - 1][1] + ((points[i][1] - points[i - 1][1]) * (now - a)) / (b - a)
-      canvas.drawCircle({ center_x: px(now), center_y: py(v), radius: 9, color: WHITE })
+  const paint = (canvas) => {
+    canvas.setPaint({ color: 0x7fe0ff, line_width: 5 })
+    for (let i = 1; i < points.length; i++) {
+      canvas.drawLine({ x1: px(points[i - 1][0] * 1000), y1: py(points[i - 1][1]), x2: px(points[i][0] * 1000), y2: py(points[i][1]), color: 0x7fe0ff })
+    }
+    canvas.drawLine({ x1: px(now), y1: 0, x2: px(now), y2: 118, color: WHITE })
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1][0] * 1000
+      const b = points[i][0] * 1000
+      if (now >= a && now <= b) {
+        const v = points[i - 1][1] + ((points[i][1] - points[i - 1][1]) * (now - a)) / (b - a)
+        canvas.drawCircle({ center_x: px(now), center_y: py(v), radius: 9, color: WHITE })
+      }
     }
   }
+  ui.make(hmUI.widget.CANVAS, { x: 50, y: 200, w: 380, h: 120 }, paint, [tide.got, tide.name, now])
 }
 
 export function tideBody(ui, tide, now, clock, offline) {

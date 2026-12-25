@@ -6,7 +6,7 @@ import { setPageBrightTime } from '@zos/display'
 import { setScrollMode, swipeToIndex, SCROLL_MODE_SWIPER_HORIZONTAL, SCROLL_ANIMATION_NONE } from '@zos/page'
 import { BasePage } from '@zeppos/zml/base-page'
 import { clockFor, offsetOf, distanceKm } from './util'
-import { makeUi, sunView, moonView, tideBody, WHITE, SOFT, BLUE, SEA, RED } from './views'
+import { makeUi, makeSlot, sunView, moonView, tideBody, WHITE, SOFT, BLUE, SEA, RED } from './views'
 import { NEAR_KM, FAV_KM } from './util'
 
 let ui = null
@@ -15,11 +15,15 @@ let pending = null
 let geo = null
 let geoStop = null
 
-const button = (x, y, w, h, caption, color, onClick, size = 24, textColor = WHITE) =>
+const button = (x, y, w, h, caption, color, onClick, size = 24, textColor = WHITE, key = '') =>
   ui.make(hmUI.widget.BUTTON, {
     x, y, w, h, text: caption, text_size: size, color: textColor, radius: h / 2,
     normal_color: color, press_color: 0x555a70, click_func: onClick
-  })
+  }, null, key)
+
+const FRESH = 600000 // so lange reicht der letzte Standort, ohne neu zu suchen
+const DELAY = 700 // GPS und Handy erst danach, der erste Wisch hat Vorrang
+let later = null
 
 Page(
   BasePage({
@@ -40,6 +44,7 @@ Page(
       let turned = 0 // Zeitpunkt des letzten Seitenwechsels
       let pages = []
       let overlay = null // Ortsauswahl über den Seiten
+      let ready = false
       let choice = -1 // -1 = aktueller Standort, sonst Nummer des Favoriten
       let picking = false
       let gps = 'search'
@@ -49,6 +54,8 @@ Page(
 
       const fail = (e) => {
         clear()
+        pages.forEach((page) => hmUI.deleteWidget(page.target))
+        pages = []
         text(200, 22, 'Fehler: ' + (e && e.message ? e.message : e), RED)
       }
       const save = () => db && db.putString('data', JSON.stringify(data))
@@ -114,7 +121,7 @@ Page(
           tideError = ''
         }
         tide = data.tides[key] || null
-        if (tideError || (tide && Date.now() - tide.got < 3600000) || running[key]) return
+        if (!ready || tideError || (tide && Date.now() - tide.got < 3600000) || running[key]) return
         getTide(place, maxKm).then(redraw).catch((e) => {
           tideError = e.message
           redraw()
@@ -130,7 +137,7 @@ Page(
           button(110, 226 + n * 50, 260, 44, '★ ' + e.f.name, 0x1d4a6a, () => {
             choice = e.i
             redraw()
-          }, 21))
+          }, 21, WHITE, e.i))
         if (!coast.length) text(240, 18, 'Favoriten in der Zepp-App anlegen', SOFT)
       }
 
@@ -179,7 +186,7 @@ Page(
             }
           }
         })
-        pages = [0, 1, 2].map((i) => hmUI.createWidget(hmUI.widget.VIEW_CONTAINER, { x: 0, y: 0, w: 480, h: 480, page: i, bounce: 0 }))
+        pages = [0, 1, 2].map((i) => makeSlot(hmUI.createWidget(hmUI.widget.VIEW_CONTAINER, { x: 0, y: 0, w: 480, h: 480, page: i, bounce: 0 })))
         hmUI.createWidget(hmUI.widget.PAGE_INDICATOR, {
           x: 0, y: 450, w: 480, h: 12, align_h: hmUI.align.CENTER_H, h_space: 10,
           select_src: 'dot_on.png', unselect_src: 'dot_off.png'
@@ -187,7 +194,7 @@ Page(
         if (view) swipeToIndex({ index: view, animation: SCROLL_ANIMATION_NONE })
       }
       const closeOverlay = () => {
-        if (overlay) hmUI.deleteWidget(overlay)
+        if (overlay) hmUI.deleteWidget(overlay.target)
         overlay = null
       }
 
@@ -202,27 +209,23 @@ Page(
       }
 
       const draw = () => {
-        clear()
-        closeOverlay()
         const now = Date.now()
         const clock = clockFor(now, offset())
         const place = selected()
-        pages.forEach((page, n) => {
-          ui.target = page
+        pages.forEach((page, n) => ui.frame(page, () => {
           try {
             drawPage(n, place, now, clock)
           } catch (e) {
             text(200, 22, 'Fehler: ' + (e && e.message ? e.message : e), RED)
           }
-        })
-        ui.target = null
-        if (picking) {
-          overlay = hmUI.createWidget(hmUI.widget.VIEW_CONTAINER, { x: 0, y: 0, w: 480, h: 480, z_index: 1, scroll_enable: 0 })
-          overlay.createWidget(hmUI.widget.FILL_RECT, { x: 0, y: 0, w: 480, h: 480, color: 0x000000 })
-          ui.target = overlay
-          picker()
-          ui.target = null
+        }))
+        if (!picking) return closeOverlay()
+        if (!overlay) {
+          const top = hmUI.createWidget(hmUI.widget.VIEW_CONTAINER, { x: 0, y: 0, w: 480, h: 480, z_index: 1, scroll_enable: 0 })
+          top.createWidget(hmUI.widget.FILL_RECT, { x: 0, y: 0, w: 480, h: 480, color: 0x000000 })
+          overlay = makeSlot(top)
         }
+        ui.frame(overlay, picker)
       }
 
       // ---------- Standort und Handy ----------
@@ -247,6 +250,7 @@ Page(
         const moved = !data.here || data.here.approx || distanceKm(lat, lon, data.here.lat, data.here.lon) > 0.5
         if (moved) data.here = { lat, lon, name: '' }
         gps = 'ok'
+        data.fixed = Date.now()
         geoStop()
         save()
         askName()
@@ -272,6 +276,11 @@ Page(
           .catch(() => {})
       }
       const startGps = () => {
+        // gerade erst geortet: kein neues GPS, das spart Akku
+        if (data.here && !data.here.approx && Date.now() - data.fixed < FRESH) {
+          gps = 'ok'
+          return
+        }
         try {
           geo = new Geolocation()
           const giveUp = setTimeout(() => {
@@ -312,19 +321,24 @@ Page(
         })
         setupPages()
         data.tides = data.tides || {}
-        startGps()
         draw()
-        weatherPlace()
-        self.request({ method: 'FAVS' }, { timeout: 30000 })
-          .then((r) => {
-            if (r && r.list) {
-              data.favs = r.list
-              save()
-              redraw()
-            }
-          })
-          .catch(() => {})
-        askName()
+        later = setTimeout(() => {
+          later = null
+          ready = true
+          startGps()
+          weatherPlace()
+          self.request({ method: 'FAVS' }, { timeout: 30000 })
+            .then((r) => {
+              if (r && r.list) {
+                data.favs = r.list
+                save()
+                redraw()
+              }
+            })
+            .catch(() => {})
+          askName()
+          redraw()
+        }, DELAY)
         // Restzeiten jede Minute auffrischen
         timer = setInterval(redraw, 60000)
       } catch (e) {
@@ -334,9 +348,10 @@ Page(
     onDestroy() {
       if (timer !== null) clearInterval(timer)
       if (pending !== null) clearTimeout(pending)
+      if (later !== null) clearTimeout(later)
       if (geoStop) geoStop()
       offGesture()
-      timer = pending = null
+      timer = pending = later = null
       ui = null
     }
   })
