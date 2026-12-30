@@ -21,6 +21,7 @@ App für die Amazfit Balance 2 (Zepp OS).
 ## Bedienung
 
 - Wischen wechselt die Ansicht, Tippen auf den Ort öffnet die Favoriten.
+- Aktueller Ort wie in der Wetter-App (kommt vom Handy über die Zepp-App), GPS nur, falls das Wetter keinen Ort liefert
 - Favoriten: Zepp-App → App-Einstellungen → „Ort 1–5“
 - Widget: auf dem Watchface nach links wischen → lange drücken → ganz rechts „Himmel“ hinzufügen. Es zeigt den Stand vom letzten Öffnen der App.
 

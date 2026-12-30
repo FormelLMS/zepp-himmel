@@ -65,6 +65,8 @@ assert(/^Vollmond war heute 02:2[89]$/.test(moon.last), moon.last)
   const jobs = []
   const run = async () => { for (let i = 0; i < 5; i++) { await new Promise((r) => setImmediate(r)); while (jobs.length) jobs.shift()() } }
   const DB = {}
+  let asks = 0
+  const places = { Hamburg: { lat: 53.55, lon: 9.99 }, Cuxhaven: { lat: 53.86, lon: 8.7 } }
   let fix = () => {}, gpsStatus = 'V', phone = true, city = '', pushed = null, widget
   const env = Object.assign({
     hmUI,
@@ -79,14 +81,14 @@ assert(/^Vollmond war heute 02:2[89]$/.test(moon.last), moon.last)
       if (!phone) throw new Error('offline')
       if (r.method === 'PLACE') return { name: 'Altona' }
       if (r.method === 'FAVS') return { list: favs }
-      if (r.method === 'GEOCODE') return { lat: 53.55, lon: 9.99 }
+      if (r.method === 'GEOCODE') { asks++; return places[r.q] || {} }
       return svc.tide(r, fetcher, stations, NOW)
     } }),
     Page: (p) => (page = p),
     setTimeout: (f, ms) => (ms < 1000 ? jobs.push(f) : 0), clearTimeout() {}, setInterval: (f) => ((tick = f), 1), clearInterval() {},
     Date: class extends Date { static now() { return clockMs } }
   }, {})
-  const open = async (params) => { live = []; shown = 0; load(['page/astro.js', 'page/util.js', 'page/views.js', 'page/index.js'], env, ''); page.onInit(params); page.build(); await run() }
+  const open = async (params) => { live = []; shown = 0; load(['page/astro.js', 'page/util.js', 'page/views.js', 'page/place.js', 'page/index.js'], env, ''); page.onInit(params); page.build(); await run() }
   const SHOTS = []
   // sichtbar ist die aktuelle Seite, mit Ortsauswahl nur diese
   const pageOf = (n) => live.find((w) => w.t === 'VIEW_CONTAINER' && w.p.page === n)
@@ -125,7 +127,7 @@ assert(/^Vollmond war heute 02:2[89]$/.test(moon.last), moon.last)
   // ---------- Widget (ohne Handy und GPS) ----------
   const show = async () => {
     live = []
-    load(['page/astro.js', 'page/util.js', 'page/views.js', 'secondary-widget/index.js'], env, '')
+    load(['page/astro.js', 'page/util.js', 'page/views.js', 'page/place.js', 'secondary-widget/index.js'], env, '')
     widget.build(); widget.onResume(); await run()
     assert(!texts().includes('Fehler'), texts())
   }
@@ -138,9 +140,24 @@ assert(/^Vollmond war heute 02:2[89]$/.test(moon.last), moon.last)
   shown = 0; turn(0); assert.strictEqual(gesture('R'), true); page.onDestroy() // gerade erst umgeblättert: nicht schließen
   for (const k of Object.keys(DB)) delete DB[k]
   await show(); has('Noch kein Standort')
-  // erster Start ohne GPS: grober Ort aus dem Wetter, GPS ersetzt ihn
-  phone = true; city = 'Hamburg'; await open(); has('≈ Hamburg'); has('Wetter-Ort'); has('Tageslänge')
-  gpsStatus = 'A'; fix(); await run(); has('Altona'); assert(!texts().includes('≈'))
+  // Wetter-Ort hat Vorrang: kein GPS nötig
+  page.onDestroy()
+  phone = true; city = 'Hamburg'; gpsStarts = 0; gpsStatus = 'V'; asks = 0
+  await open(); has('Hamburg'); has('Wetter-Ort'); has('Tageslänge'); assert.deepStrictEqual([gpsStarts, asks], [0, 1])
+  // Ortswechsel: der neue Ort ersetzt den alten, auch gegen einen frischen Stand
+  page.onDestroy(); city = 'Cuxhaven'; await open(); has('Cuxhaven'); assert.deepStrictEqual([gpsStarts, asks], [0, 2])
+  // bekannter Ort: sofort da, ohne Handy
+  page.onDestroy(); city = 'Hamburg'; phone = false; await open(); has('Hamburg'); has('Wetter-Ort'); assert.deepStrictEqual([gpsStarts, asks], [0, 2])
+  // Widget folgt dem Wetter-Ort
+  city = 'Cuxhaven'; await show(); has('Cuxhaven')
+  // neuer Ort ohne Handy: alter Stand bleibt, GPS als Notlösung
+  page.onDestroy(); city = 'Kiel'; await open(); has('Hamburg'); has('Wetter-Ort · suche GPS'); assert.strictEqual(gpsStarts, 1)
+  gpsStatus = 'A'; fix(); await run(); assert(!texts().includes('GPS'), texts())
+  // Handy findet den Namen nicht: auch GPS
+  page.onDestroy(); phone = true; gpsStarts = 0; gpsStatus = 'V'; clockMs += 11 * 60000
+  await open(); assert.strictEqual(gpsStarts, 1); has('suche GPS')
+  gpsStatus = 'A'; fix(); await run(); has('Altona')
+  page.onDestroy()
   if (process.env.WIDGETS) fs.writeFileSync(process.env.WIDGETS, JSON.stringify(WIDGETS))
   if (process.env.SHOTS) fs.writeFileSync(process.env.SHOTS, JSON.stringify(SHOTS))
   console.log('Alle Prüfungen bestanden')

@@ -24,7 +24,7 @@ export async function place(req, fetcher) {
 }
 
 export async function geocode(req, fetcher) {
-  const d = await getJson(fetcher, NOMINATIM + 'search?format=jsonv2&limit=1&q=' + encodeURIComponent(req.q))
+  const d = await getJson(fetcher, NOMINATIM + 'search?format=jsonv2&limit=1&featureType=settlement&q=' + encodeURIComponent(req.q))
   return d && d[0] ? { lat: Number(d[0].lat), lon: Number(d[0].lon) } : {}
 }
 

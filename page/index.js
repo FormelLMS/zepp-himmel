@@ -1,11 +1,12 @@
 import * as hmUI from '@zos/ui'
-import { Time, Geolocation, Weather } from '@zos/sensor'
+import { Time, Geolocation } from '@zos/sensor'
 import { ShareTypedStorage } from '@zos/storage'
 import { onGesture, offGesture, GESTURE_RIGHT } from '@zos/interaction'
 import { setPageBrightTime } from '@zos/display'
 import { setScrollMode, swipeToIndex, SCROLL_MODE_SWIPER_HORIZONTAL, SCROLL_ANIMATION_NONE } from '@zos/page'
 import { BasePage } from '@zeppos/zml/base-page'
 import { clockFor, offsetOf, distanceKm } from './util'
+import { weatherCity, useCached, remember } from './place'
 import { makeUi, makeSlot, sunView, moonView, tideBody, WHITE, SOFT, BLUE, SEA, RED } from './views'
 import { NEAR_KM, FAV_KM } from './util'
 
@@ -48,6 +49,8 @@ Page(
       let choice = -1 // -1 = aktueller Standort, sonst Nummer des Favoriten
       let picking = false
       let gps = 'search'
+      let city = '' // Ort aus dem Wetter der Uhr, hat Vorrang vor dem GPS
+      let asking = false // Handy sucht gerade die Koordinaten dazu
       let tide = null
       let tideFor = ''
       let tideError = ''
@@ -78,9 +81,13 @@ Page(
       const header = (place) => {
         const star = choice >= 0 ? '★ ' : ''
         let note = ''
-        const from = data.here && data.here.approx ? 'Wetter-Ort' : 'letzter Ort'
-        if (choice < 0 && gps === 'search') note = data.here ? from + ' · suche GPS…' : 'suche GPS…'
-        if (choice < 0 && gps === 'none') note = 'kein GPS · ' + from
+        const here = data.here
+        const fromWeather = !!(here && here.city && here.city === city)
+        const from = here && here.city ? 'Wetter-Ort' : 'letzter Ort'
+        const busy = asking ? 'suche Ort…' : 'suche GPS…'
+        if (choice < 0 && fromWeather) note = 'Wetter-Ort'
+        else if (choice < 0 && gps === 'search') note = here ? from + ' · ' + busy : busy
+        else if (choice < 0 && gps === 'none') note = 'kein GPS · ' + from
         const name = place ? place.name || place.lat.toFixed(2) + ' N ' + place.lon.toFixed(2) + ' O' : 'Ort unbekannt'
         button(100, 30, 280, 50, star + name, 0x1c2244, () => {
           picking = true
@@ -247,7 +254,7 @@ Page(
         const lat = geo.getLatitude()
         const lon = geo.getLongitude()
         if (!isFinite(lat) || !isFinite(lon) || (!lat && !lon)) return
-        const moved = !data.here || data.here.approx || distanceKm(lat, lon, data.here.lat, data.here.lon) > 0.5
+        const moved = !data.here || data.here.city || distanceKm(lat, lon, data.here.lat, data.here.lon) > 0.5
         if (moved) data.here = { lat, lon, name: '' }
         gps = 'ok'
         data.fixed = Date.now()
@@ -256,29 +263,39 @@ Page(
         askName()
         redraw()
       }
-      // ganz ohne letzten Ort: Ortsname aus dem Wetter der Uhr als grobe Näherung
-      const weatherPlace = () => {
-        if (data.here) return
-        let city = ''
-        try {
-          const weather = new Weather()
-          const w = weather.getForecast ? weather.getForecast() : weather.getForecastWeather()
-          city = (w && w.cityName) || ''
-        } catch (e) {}
-        if (!city) return
-        self.request({ method: 'GEOCODE', q: city }, { timeout: 20000 })
+      // Koordinaten zum Wetter-Ort holen; klappt das nicht, sucht das GPS
+      const findCity = () => {
+        const wanted = city
+        asking = true
+        self.request({ method: 'GEOCODE', q: wanted }, { timeout: 20000 })
           .then((r) => {
-            if (!r || !r.lat || data.here) return
-            data.here = { lat: r.lat, lon: r.lon, name: '≈ ' + city, approx: true }
+            asking = false
+            if (!ui) return // App schon zu: kein GPS mehr starten
+            if (!r || !r.lat) return startGps()
+            remember(data, wanted, r.lat, r.lon)
+            useCached(data, wanted)
+            gps = 'ok'
+            if (geoStop) geoStop()
             save()
             redraw()
           })
-          .catch(() => {})
+          .catch(() => {
+            asking = false
+            if (!ui) return
+            startGps()
+            redraw()
+          })
+      }
+      const locate = () => {
+        if (useCached(data, city)) return
+        if (city) findCity()
+        else startGps()
       }
       const startGps = () => {
         // gerade erst geortet: kein neues GPS, das spart Akku
-        if (data.here && !data.here.approx && Date.now() - data.fixed < FRESH) {
+        if (data.here && !data.here.city && Date.now() - data.fixed < FRESH) {
           gps = 'ok'
+          redraw()
           return
         }
         try {
@@ -321,12 +338,16 @@ Page(
         })
         setupPages()
         data.tides = data.tides || {}
+        city = weatherCity()
+        if (useCached(data, city)) {
+          gps = 'ok'
+          save()
+        }
         draw()
         later = setTimeout(() => {
           later = null
           ready = true
-          startGps()
-          weatherPlace()
+          locate()
           self.request({ method: 'FAVS' }, { timeout: 30000 })
             .then((r) => {
               if (r && r.list) {
